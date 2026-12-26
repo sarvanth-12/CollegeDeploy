@@ -1,0 +1,13 @@
+FROM docker:28-cli AS client
+
+FROM node:22-bookworm-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package.json package-lock.json ./
+COPY backend/package.json backend/
+COPY frontend/package.json frontend/
+RUN npm ci --omit=dev --workspace @collegedeploy/backend
+COPY --from=client /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=client /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY backend/src/ backend/src/
+CMD ["node", "backend/src/deployment-worker.mjs"]

@@ -1,0 +1,6 @@
+{
+  "name": "collegedeploy-node-sample",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "pg": "8.23.1" }
+}

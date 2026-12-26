@@ -1,0 +1,111 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - deployment-queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  app:
+    environment:
+      DEPLOYMENTS_ENABLED: "true"
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_URL: ${LLM_API_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      GITHUB_REPAIR_TOKEN: ${GITHUB_REPAIR_TOKEN:-}
+      GITHUB_REPAIR_REPOSITORY: ${GITHUB_REPAIR_REPOSITORY:-}
+      REVIEW_DEADLINE: ${REVIEW_DEADLINE:-}
+    depends_on:
+      deploy-schema:
+        condition: service_completed_successfully
+  deploy-schema:
+    image: postgres:17-alpine
+    entrypoint: ["sh", "-ec"]
+    command: ["psql -X -v ON_ERROR_STOP=1 -f /phase2.sql -f /phase2-permissions.sql -f /reviews.sql"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: collegedeploy
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD in .env}
+      DEPLOY_WORKER_DB_PASSWORD: ${DEPLOY_WORKER_DB_PASSWORD:?Set DEPLOY_WORKER_DB_PASSWORD in .env}
+    volumes:
+      - ./database/phase2.sql:/phase2.sql:ro
+      - ./database/phase2-permissions.sql:/phase2-permissions.sql:ro
+      - ./database/reviews.sql:/reviews.sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+  worker:
+    container_name: collegedeploy-worker
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGDATABASE: collegedeploy
+      PGUSER: collegedeploy_worker
+      REDIS_HOST: redis
+      DEPLOY_RETENTION_DAYS: ${DEPLOY_RETENTION_DAYS:-7}
+      PGPASSWORD: ${DEPLOY_WORKER_DB_PASSWORD:?Set DEPLOY_WORKER_DB_PASSWORD in .env}
+      DEPLOY_BASE_DOMAIN: ${DEPLOY_BASE_DOMAIN:-localhost}
+      DEPLOY_PUBLIC_PORT: ${DEPLOY_PUBLIC_PORT:-9080}
+      DEPLOY_PUBLIC_SCHEME: ${DEPLOY_PUBLIC_SCHEME:-http}
+      DEPLOY_TRIVY_CACHE_VOLUME: ${DEPLOY_TRIVY_CACHE_VOLUME:-collegedeploy-trivy-cache}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - deployment-routes:/routes
+    networks: [default, edge]
+    depends_on:
+      redis:
+        condition: service_healthy
+      deploy-schema:
+        condition: service_completed_successfully
+      traefik:
+        condition: service_started
+      maven-mirror:
+        condition: service_started
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 1
+  traefik:
+    image: traefik:v3.5
+    container_name: collegedeploy-router
+    command:
+      - --entrypoints.apps.address=:8080
+      - --providers.file.directory=/routes
+      - --providers.file.watch=true
+      - --api.dashboard=false
+    ports:
+      - "${DEPLOY_BIND_ADDRESS:-127.0.0.1}:${DEPLOY_HOST_PORT:-9080}:8080"
+    volumes:
+      - deployment-routes:/routes:ro
+    networks: [edge]
+    user: "65532:65532"
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 192m
+    cpus: 0.5
+  maven-mirror:
+    image: node:22-bookworm-slim
+    container_name: collegedeploy-maven
+    command: ["node", "/mirror.mjs"]
+    user: node
+    read_only: true
+    volumes:
+      - ./backend/src/maven-mirror.mjs:/mirror.mjs:ro
+    networks: [maven-egress]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 0.5
+networks:
+  edge:
+  maven-egress:
+volumes:
+  deployment-queue:
+  deployment-routes:

@@ -1,9 +1,8 @@
 .env
-**/.env
-**/target/
-**/node_modules/
-**/dist/
-**/.state/
-
-.phase3.env
-reports/
+CollegeDeploy-Docker-bundle.zip
+node_modules/
+dist/
+.npm-cache/
+.superdesign/
+coverage/
+target/

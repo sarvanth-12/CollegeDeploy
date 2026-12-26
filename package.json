@@ -1,0 +1,12 @@
+{
+  "name": "college-deploy",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22.12.0" },
+  "workspaces": ["backend", "frontend"],
+  "scripts": {
+    "build": "npm run build -w frontend",
+    "test": "npm run test -w backend",
+    "start": "npm run start -w backend"
+  }
+}
